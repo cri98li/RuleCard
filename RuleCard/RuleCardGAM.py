@@ -49,16 +49,16 @@ class RuleCardGAM(ClassifierMixin, BaseEstimator):
         self.used_features_ = OrderedSet()
 
     def _orderby_feature_importance(self, X, y):
-        X0 = X
+        X0 = X.copy()
         for cols in self.used_features_:
             X0[:, cols] = .0
 
         topk = min(X.shape[1], self.top_k_features)
         feat_importance = self.feature_importance_estimator.fit(X0, y).get_feature_importance()
-        feat_importance_idx = np.argsort(feat_importance)[:topk]
+        feat_importance_idx = np.argsort(feat_importance)[::-1][:topk]
         feat_importance = feat_importance[feat_importance_idx]
 
-        return feat_importance, OrderedSet([(x, ) for x in feat_importance_idx]) | self.feature_combinations_
+        return feat_importance, OrderedSet([(x, ) for x in feat_importance_idx])
 
     def _orderby_random(self, X, y):
         topk = min(X.shape[1], self.top_k_features)
@@ -68,15 +68,22 @@ class RuleCardGAM(ClassifierMixin, BaseEstimator):
         admissible_features = self._orderby_random(X, y)
         if len(admissible_features) < 2:
             return OrderedSet()
-        interactions = measure_interactions(X, y, interactions=combinations([x[0] for x in admissible_features], 2))#[:1]
+        interactions = measure_interactions(X, y,
+                                            interactions=combinations(
+                                                [x[0] for x in admissible_features], 2))[:X.shape[1]]
 
         return OrderedSet([c for c, scores in interactions])
 
     def _get_combinations(self, X, y):
-        if not self.recompute_feature_order and self.feature_importance_ is not None:
+        if not self.recompute_feature_order and len(self.feature_combinations_) > 0:
             return self.feature_combinations_ - self.used_features_
 
-        self.feature_importance_, self.feature_combinations_ = self._orderby_feature_importance(X, y)
+        if self.feature_order == 'feature_importance':
+            self.feature_importance_, self.feature_combinations_ = self._orderby_feature_importance(X, y)
+        elif self.feature_order == 'random':
+            self.feature_combinations_ = self._orderby_random(X, y)
+        else:
+            raise ValueError(f"Unknown feature_order '{self.feature_order}'. Use 'feature_importance' or 'random'")
         if self.use_fast:
             self.feature_combinations_ |= self._fast(X, y)
 
@@ -111,6 +118,7 @@ class RuleCardGAM(ClassifierMixin, BaseEstimator):
         log_odds_prediction_val = np.ones((X_val.shape[0],)) * self.base_log_odds
 
         self.estimators_ = []
+        best_n_estimators = 0
         wait = 0
         for it_idx in tqdm(range(self.max_n_iter), position=0, leave=False, disable=not self.verbose):
             best_feat_idx = (-1, )
@@ -152,19 +160,20 @@ class RuleCardGAM(ClassifierMixin, BaseEstimator):
                         best_res_delta_val = res_delta_val
 
             if best_feat_idx == (-1,):
-                return self
+                break
             log_odds_prediction += best_res_delta
             log_odds_prediction_val += best_res_delta_val
             best_prediction = expit(log_odds_prediction)
             best_prediction_val = expit(log_odds_prediction_val)
 
-            if best_score_val < np.mean(np.abs(y_val - prediction_val)):
+            improved = best_score_val < np.mean(np.abs(y_val - prediction_val))
+            if improved:
                 wait = 0
                 prediction_val = best_prediction_val
             else:
                 wait += 1
                 if wait >= self.patience:
-                    self.estimators_ = self.estimators_[:-wait]
+                    self.estimators_ = self.estimators_[:best_n_estimators]
                     return self
             prediction = best_prediction
             residuals = y_train - prediction
@@ -172,7 +181,10 @@ class RuleCardGAM(ClassifierMixin, BaseEstimator):
             if not self.reuse_features:
                 self.used_features_.append(best_feat_idx)
             self.estimators_.append((best_feat_idx, best_est, best_gamma_map))
+            if improved:
+                best_n_estimators = len(self.estimators_)
 
+        self.estimators_ = self.estimators_[:best_n_estimators]
         return self
 
     def predict(self, X):
