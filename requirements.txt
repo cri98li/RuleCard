@@ -1,6 +1,6 @@
 RuleTree
 interpret
-numpy==2.2.2
+numpy
 catboost
 xgboost
 lightgbm
