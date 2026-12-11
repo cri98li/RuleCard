@@ -127,7 +127,7 @@ This repository is distributed under the license included in `LICENSE`.
 
 ```bibtex
 @inproceedings{placeholder_rulecard_2026,
-  title     = {RuleCard: Learning Operational Scorecards via Boosted Rule Extraction},
+  title     = {Learning Interpretable Rule-Based Scorecards from Boosted Additive Models},
   author    = {PLACEHOLDER AUTHOR LIST},
   booktitle = {PLACEHOLDER},
   year      = {2026},
